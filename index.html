@@ -180,6 +180,12 @@
   .epick:active{background:var(--ink-3)}
   .cluebtns{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:12px}
   .cluebtns .btn{margin-top:0}
+  .cluetitle{color:var(--yellow);font-family:'Anton';font-size:26px;text-align:center;text-transform:uppercase;line-height:1.05;margin:2px 0 12px;word-break:break-word}
+  #clueVerbal{text-align:center;color:var(--paper);font-size:15px;line-height:1.4;background:#0b1f40;border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:10px}
+  #emojiHint{text-align:center;color:var(--slate);font-size:12px;margin:8px 2px}
+  .btn.gotit{background:var(--green);color:#071534;width:100%}
+  .cluebtns2{display:flex;gap:8px;margin-top:8px}
+  .cluebtns2 .btn{flex:1;margin-top:0}
 
   /* genre board */
   .genres{margin-top:18px}
@@ -375,6 +381,7 @@
       <button class="btn big" id="startBtn" disabled>Start head-to-head</button>
       <button class="btn ghost" id="ratingsBtn" style="margin-top:12px">Ratings 👍👎</button>
       <div id="ratingsPanel" class="ratings hidden"></div>
+      <button class="btn ghost" id="resetGameBtn" style="margin-top:12px">🔄 Reset game (clear genres &amp; scores)</button>
     </div>
 
     <div class="card hidden" id="waitPanel"><p class="status" style="margin:0">Waiting for the host to start the round…</p></div>
@@ -458,15 +465,20 @@
       </div>
       <div class="status" id="stealStatus"></div>
       <div id="cluePanel" class="hidden">
-        <div class="cluehead"><span id="clueMeth">DRAW IT</span><span id="clueTitle"></span></div>
+        <div class="cluehead"><span id="clueMeth">DRAW IT</span></div>
+        <div id="clueTitle" class="cluetitle"></div>
+        <div id="clueVerbal" class="hidden"></div>
         <canvas id="clueCanvas" width="800" height="600"></canvas>
         <div id="emojiBig" class="hidden"></div>
-        <input id="emojiInput" class="hidden" placeholder="Type emojis with your keyboard 🎬🍿…" autocomplete="off"/>
+        <input id="emojiInput" class="hidden" inputmode="text" placeholder="Tap here, then hit your emoji key 🎬🍿" autocomplete="off"/>
+        <div id="emojiHint" class="hidden">👆 Tap the box, then press the emoji key on your keyboard (or use the quick picks below)</div>
         <div id="emojiPad" class="hidden"></div>
-        <div class="cluebtns">
-          <button class="btn ghost" id="clueClearBtn">Clear</button>
-          <button class="btn" id="clueGotBtn">Guessed ✓</button>
-          <button class="btn ghost" id="clueBackBtn">Back</button>
+        <div id="clueActions">
+          <button class="btn gotit" id="clueGotBtn">✓ They guessed it!</button>
+          <div class="cluebtns2">
+            <button class="btn ghost" id="clueClearBtn">Clear</button>
+            <button class="btn ghost" id="clueBackBtn">← Back</button>
+          </div>
         </div>
       </div>
       <div id="cardChooser" class="hidden"></div>
@@ -747,6 +759,7 @@ function lobbyTap(e){
 $("teamAList").addEventListener("click",lobbyTap);
 $("myTeamBar").addEventListener("click",function(e){const b=e.target.closest(".cgpick");if(!b||!roomRef)return;const t=b.dataset.switch;if(t&&teamOf(myId)!==t)roomRef.child("players/"+myId+"/team").set(t);});
 function goLobby(){if(amHost())roomRef.child("round").set({status:"lobby"});}
+if($("resetGameBtn"))$("resetGameBtn").onclick=function(){if(!amHost())return;if(confirm("Reset the whole game? This clears all collected genres and scores and starts fresh."))roomRef.update({collected:{A:{},B:{}},usedMovies:{},usedCategories:{},vetoUsed:{A:0,B:0},round:{status:"lobby"}});};
 document.addEventListener("click",function(e){if(e.target.closest("#backBattle")||e.target.closest("#backP2"))goLobby();});
 $("teamBList").addEventListener("click",lobbyTap);
 
@@ -842,9 +855,7 @@ function boardTap(e){const r=roomData.round;if(!r||r.status!=="steal")return;
   const rep=clueGiverOf(r.activeTeam);if(!(myId===rep||amHost()))return;
   const row=e.target.closest(".mrow");if(!row)return;const id=row.dataset.mid;
   const m=Object.values(r.movies).find(x=>x.id===id);if(!m||!eligibleBank(m))return;
-  const meth=(r.assign||{})[id];
-  if(meth==="draw"||meth==="emoji"){roomRef.child("round/clue").set({movieId:id,emoji:"",draw:null});}
-  else{bankMovie(id);}}
+  roomRef.child("round/clue").set({movieId:id,emoji:"",draw:null});}
 $("endTurnBtn").onclick=()=>{const r=roomData.round;if(!r||r.status!=="steal")return;
   const rep=clueGiverOf(r.activeTeam);if(!(myId===rep||amHost()))return;advanceSteal();};
 
@@ -1174,23 +1185,27 @@ function renderClue(r,canControl){
   if(!clue||!clue.movieId){panel.classList.add("hidden");lastClueMovie=null;return;}
   panel.classList.remove("hidden");
   const m=Object.values(r.movies).find(x=>x.id===clue.movieId);const meth=(r.assign||{})[clue.movieId];
-  const iClue=activeRepId()===myId;
+  const iClue=activeRepId()===myId;const canType=(iClue||amHost());
+  const isDraw=meth==="draw",isEmoji=meth==="emoji",isVerbal=!isDraw&&!isEmoji;
   $("clueMeth").textContent=METHODNAME[meth]||"";
-  $("clueTitle").textContent=iClue&&m?m.title:"🎬 guess it!";
-  const isDraw=meth==="draw";
+  $("clueTitle").textContent=iClue&&m?m.title:"🎬 Your team guesses this";
   cv.classList.toggle("hidden",!isDraw);
-  const canType=(iClue||amHost());
-  $("emojiInput").classList.toggle("hidden",isDraw||!canType);
-  $("emojiPad").classList.toggle("hidden",isDraw||!canType);
-  $("emojiBig").classList.toggle("hidden",isDraw||canType);
+  $("clueVerbal").classList.toggle("hidden",!isVerbal);
+  $("emojiInput").classList.toggle("hidden",!(isEmoji&&canType));
+  $("emojiHint").classList.toggle("hidden",!(isEmoji&&canType));
+  $("emojiPad").classList.toggle("hidden",!(isEmoji&&canType));
+  $("emojiBig").classList.toggle("hidden",!(isEmoji&&!canType));
+  $("clueClearBtn").style.display=isVerbal?"none":"";
+  if(isVerbal)$("clueVerbal").textContent=iClue?("Give your "+(METHODNAME[meth]||"clue")+" out loud. When your team shouts the movie, tap \u201cThey guessed it!\u201d."):"Listen & shout out the movie!";
   if(isDraw){
     if(canDraw()){ if(clue.movieId!==lastClueMovie){localStrokes=[];lastClueMovie=clue.movieId;drawStrokes([]);} }
     else { drawStrokes(clue.draw||[]); lastClueMovie=clue.movieId; }
-  } else {
-    if(canType){ if(document.activeElement!==$("emojiInput"))$("emojiInput").value=clue.emoji||""; }
-    else { $("emojiBig").textContent=clue.emoji||"…"; }
-  }
-  document.querySelector(".cluebtns").style.display=canControl?"grid":"none";
+  } else if(isEmoji){
+    if(canType){ if(document.activeElement!==$("emojiInput"))$("emojiInput").value=clue.emoji||"";
+      if(clue.movieId!==lastClueMovie){lastClueMovie=clue.movieId;setTimeout(function(){try{$("emojiInput").focus();}catch(e){}},60);} }
+    else { $("emojiBig").textContent=clue.emoji||"…"; lastClueMovie=clue.movieId; }
+  } else { lastClueMovie=clue.movieId; }
+  $("clueActions").style.display=canControl?"block":"none";
 }
 
 function renderGameover(r){
