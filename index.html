@@ -127,6 +127,15 @@
   .mcard .mg{font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--slate)}
   .mcard.sel{background:var(--yellow);color:var(--ink);border-color:var(--yellow)}
   .mcard.sel .mg{color:var(--ink)}
+  .poster{border-radius:8px;background:#0b1f40;object-fit:cover;display:block}
+  .poster.pfail{display:none}
+  .poster.ploading{display:flex;align-items:center;justify-content:center;color:var(--slate);border:1px dashed var(--line)}
+  .pcard{width:100%;aspect-ratio:2/3;margin-bottom:8px;border:1px solid var(--line)}
+  .pcard.ploading{font-size:26px}
+  .prow{width:40px;height:60px;flex:none;border:1px solid var(--line)}
+  .prow.ploading{font-size:16px}
+  .mrow{display:flex;gap:10px;align-items:center}
+  .mrow .rowbody{flex:1;min-width:0}
   .mcard.hiddencard{cursor:default;align-items:center;justify-content:center}
   .mcard.hiddencard .mt{color:var(--slate);font-family:'Anton';font-weight:400;letter-spacing:2px}
 
@@ -346,6 +355,10 @@
         <div class="seg" data-scope="round">Per round</div>
       </div>
 
+      <label style="margin-top:16px">Movie posters — TMDB key (optional)</label>
+      <input id="tmdbInput" placeholder="Paste free TMDB API key" autocomplete="off"/>
+      <p class="hint" style="margin-top:6px">Free from themoviedb.org → Settings → API → Developer (v3 key). Shows real posters on the movie cards. Leave blank to play without.</p>
+
       <button class="btn big" id="startBtn" disabled>Start head-to-head</button>
       <button class="btn ghost" id="ratingsBtn" style="margin-top:12px">Ratings 👍👎</button>
       <div id="ratingsPanel" class="ratings hidden"></div>
@@ -534,6 +547,28 @@ function slug(t){return t.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-
 const MOVIEMETA={};
 for(const g of Object.keys(MOVIES))MOVIES[g].forEach(t=>MOVIEMETA[slug(t)]={title:t,genre:g});
 
+/* ---------- Movie posters (TMDB, optional) ---------- */
+const posterMem={};const posterFetching={};let _posterRenderT=null;
+function posterRerender(){if(_posterRenderT)return;_posterRenderT=setTimeout(()=>{_posterRenderT=null;if(roomData)render();},180);}
+function tmdbKey(){let k=(roomData&&roomData.cfg&&roomData.cfg.tmdbKey)||"";if(!k){try{k=localStorage.getItem("bb_tmdb")||"";}catch(e){}}if(!k)k=cfg.tmdbKey||"";return (k||"").trim();}
+function posterFor(id,title){
+  if(posterMem[id]!==undefined)return posterMem[id];
+  let ls=null;try{ls=localStorage.getItem("bb_poster_"+id);}catch(e){}
+  if(ls!==null){posterMem[id]=ls;return ls;}
+  const key=tmdbKey();if(!key||posterFetching[id])return undefined;
+  posterFetching[id]=true;
+  fetch("https://api.themoviedb.org/3/search/movie?include_adult=false&api_key="+encodeURIComponent(key)+"&query="+encodeURIComponent(title))
+    .then(r=>r.json()).then(d=>{let url="";const res=(d&&d.results)||[];
+      if(res.length){const hit=res.find(x=>x.poster_path)||res[0];if(hit&&hit.poster_path)url="https://image.tmdb.org/t/p/w342"+hit.poster_path;}
+      posterMem[id]=url;try{localStorage.setItem("bb_poster_"+id,url);}catch(e){}posterRerender();})
+    .catch(()=>{posterMem[id]="";posterRerender();});
+  return undefined;
+}
+function posterImg(id,title,cls){const pu=posterFor(id,title);
+  if(pu)return `<img class="poster ${cls||""}" src="${pu}" alt="" loading="lazy" onerror="this.classList.add('pfail')">`;
+  if(pu===undefined&&tmdbKey())return `<div class="poster ${cls||""} ploading">🎬</div>`;
+  return "";}
+
 /* ---------- Category decks (for head-to-head) ---------- */
 const DECKS={
   classic:["Movies set in space","Movies with a superhero","Movies based on a true story","Movies with a talking animal","Animated movies","Movies set at Christmas","Movies with a number in the title","Movies based on a book","Movies set in high school","Movies with a car chase","Movies set in New York","Movies with a heist","Movies with a one-word title","Musicals","Movies with a color in the title","Movies that made you cry","Movies with a twist ending","Movies set at a wedding","Movies with a robot","Sequels","Movies with a dog in them","Movies set at sea or underwater","Movies with a famous villain","Movies with a person's name in the title","Sports movies","Movies about time travel","Movies with a training montage","Movies with an ensemble cast","Movies set during a war","Disney movies","Movies with a plane, train, or boat","Zombie or monster movies","Movies over 2.5 hours long","Movies that start with the letter A","Movies that start with the letter S","Movies that start with the letter T","Movies set in a small town","Movies with a wizard or magic","Comic book movies","Movies set in the future","Movies with a road trip","Movies you can quote from memory","Pixar movies","Movies set in the Old West","Spy or secret agent movies","Movies with an epic battle","Movies with a famous soundtrack","Movies you've seen more than 3 times","Feel-good movies","Movies with a chase on foot","Movies set mostly at night","Movies with a happy ending","Movies set in the 1980s","Movies with a famous car","Movies about aliens","Movies with a princess","Movies with a great dance scene","Movies set in a hospital","Movies with a courtroom scene","Movies set in a prison","Movies with a famous duo","Movies set in the jungle","Movies with a shark or sea creature","Movies with a big explosion","Movies about a band or musician","Movies with a famous dog","Movies set in the desert","Movies with a king or queen","Movies with a bank robbery","Movies set in a haunted house","Movies with a genie or a wish","Movies about growing up","Movies set on an island","Movies with a snowstorm or blizzard","Movies about a comeback","Movies with a birthday party","Movies set in a shopping mall","Movies with a talking toy","Movies about dinosaurs","Movies with a great sidekick","Movies set in a castle","Movies with a treasure hunt","Movies about a big rescue","Movies with a superpower","Movies set in a restaurant or diner","Movies with a mystery to solve","Movies with a famous one-liner","Movies set in another country","Movies with a memorable villain speech","Movies about a championship","Movies with a big plot twist","Movies set in a big city","Movies about first love","Movies with a famous mask","Movies set in the rain","Movies with a loyal pet","Movies with a famous slow-motion scene"],
@@ -583,7 +618,7 @@ let myName=store("bb_name")||"";
 
 /* ---------- State ---------- */
 let roomCode=null,roomRef=null,roomData=null,unsub=null,isDisplay=false;
-let cfg={h2hMode:"set",sec:5,teamSec:45,deck:"classic",digital:true,wilds:true,randMin:3,randMax:8,steals:true,vetoCount:3,vetoScope:"game"};
+let cfg={h2hMode:"set",sec:5,teamSec:45,deck:"classic",digital:true,wilds:true,randMin:3,randMax:8,steals:true,vetoCount:3,vetoScope:"game",tmdbKey:"683caae214fff13eec8fdb68e6cc8292"};
 let h2hGuard=false,timedGuard=false,tallyGuard=false;
 
 const $=id=>document.getElementById(id);
@@ -646,6 +681,9 @@ function h2hDur(){const c=roomData.cfg||{};if((c.h2hMode||"set")==="random"){let
 $("secSeg").onclick=e=>{const s=e.target.closest(".seg");if(!s)return;cfg.sec=+s.dataset.sec;if(amHost())roomRef.child("cfg").update({sec:cfg.sec});render();};
 $("teamSecSeg").onclick=e=>{const s=e.target.closest(".seg");if(!s)return;cfg.teamSec=+s.dataset.tsec;if(amHost())roomRef.child("cfg").update({teamSec:cfg.teamSec});render();};
 $("deckSeg").onclick=e=>{const s=e.target.closest(".seg");if(!s)return;cfg.deck=s.dataset.deck;if(amHost())roomRef.child("cfg").update({deck:cfg.deck});render();};
+$("tmdbInput").addEventListener("change",e=>{const v=(e.target.value||"").trim();cfg.tmdbKey=v;try{localStorage.setItem("bb_tmdb",v);}catch(_){}
+  for(const k in posterMem)delete posterMem[k];for(const k in posterFetching)delete posterFetching[k];
+  if(amHost())roomRef.child("cfg").update({tmdbKey:v});render();});
 $("wildSeg").onclick=e=>{const s=e.target.closest(".seg");if(!s)return;cfg.wilds=s.dataset.wild==="on";if(amHost())roomRef.child("cfg").update({wilds:cfg.wilds});render();};
 $("stealSeg").onclick=e=>{const s=e.target.closest(".seg");if(!s)return;cfg.steals=s.dataset.steal==="on";if(amHost())roomRef.child("cfg").update({steals:cfg.steals});render();};
 $("vetoSeg").onclick=e=>{const s=e.target.closest(".seg");if(!s)return;cfg.vetoCount=+s.dataset.veto;if(amHost())roomRef.child("cfg").update({vetoCount:cfg.vetoCount});render();};
@@ -866,7 +904,7 @@ setInterval(()=>{
 function render(){
   if(!roomData){show("home");return;}
   const r=roomData.round||{status:"lobby"};
-  if(roomData.cfg){cfg.h2hMode=roomData.cfg.h2hMode||cfg.h2hMode;cfg.sec=roomData.cfg.sec||cfg.sec;cfg.teamSec=roomData.cfg.teamSec||cfg.teamSec;cfg.deck=roomData.cfg.deck||cfg.deck;if(roomData.cfg.randMin)cfg.randMin=roomData.cfg.randMin;if(roomData.cfg.randMax)cfg.randMax=roomData.cfg.randMax;if(roomData.cfg.wilds!==undefined)cfg.wilds=roomData.cfg.wilds;if(roomData.cfg.steals!==undefined)cfg.steals=roomData.cfg.steals;if(roomData.cfg.vetoCount!==undefined)cfg.vetoCount=roomData.cfg.vetoCount;if(roomData.cfg.vetoScope)cfg.vetoScope=roomData.cfg.vetoScope;if(roomData.cfg.digital!==undefined)cfg.digital=roomData.cfg.digital;}
+  if(roomData.cfg){cfg.h2hMode=roomData.cfg.h2hMode||cfg.h2hMode;cfg.sec=roomData.cfg.sec||cfg.sec;cfg.teamSec=roomData.cfg.teamSec||cfg.teamSec;cfg.deck=roomData.cfg.deck||cfg.deck;if(roomData.cfg.tmdbKey!==undefined)cfg.tmdbKey=roomData.cfg.tmdbKey;if(roomData.cfg.randMin)cfg.randMin=roomData.cfg.randMin;if(roomData.cfg.randMax)cfg.randMax=roomData.cfg.randMax;if(roomData.cfg.wilds!==undefined)cfg.wilds=roomData.cfg.wilds;if(roomData.cfg.steals!==undefined)cfg.steals=roomData.cfg.steals;if(roomData.cfg.vetoCount!==undefined)cfg.vetoCount=roomData.cfg.vetoCount;if(roomData.cfg.vetoScope)cfg.vetoScope=roomData.cfg.vetoScope;if(roomData.cfg.digital!==undefined)cfg.digital=roomData.cfg.digital;}
   soundOnChange(r);
   if(r.status!=="steal")choosingCard=null;
   if(amHost()&&r.status==="roundresult")hostResolvePending();
@@ -895,6 +933,7 @@ function renderLobby(){
   document.querySelectorAll("#modeSeg .seg").forEach(s=>s.classList.toggle("on",s.dataset.mode===cfg.h2hMode));
   $("secSeg").classList.toggle("hidden",cfg.h2hMode==="random");
   $("randRange").classList.toggle("hidden",cfg.h2hMode!=="random");
+  if(document.activeElement!==$("tmdbInput"))$("tmdbInput").value=cfg.tmdbKey||"";
   if(document.activeElement!==$("randMin"))$("randMin").value=cfg.randMin;
   if(document.activeElement!==$("randMax"))$("randMax").value=cfg.randMax;
   document.querySelectorAll("#secSeg .seg").forEach(s=>s.classList.toggle("on",+s.dataset.sec===cfg.sec));
@@ -965,7 +1004,7 @@ function renderPhase2(r){
     const keep=r.keep||[];const show6=canPick||isDisplay?false:false; // only winner sees titles
     $("splitGrid").innerHTML=Object.values(r.movies).map(m=>{
       const sel=keep.includes(m.id)?" sel":"";
-      if(canPick)return `<div class="mcard${sel}" data-mid="${m.id}"><div class="mt">${esc(m.title)}</div><div class="mg">${gLabel(m)}</div><div class="thumbs">${movieThumbs(m.id)}</div></div>`;
+      if(canPick)return `<div class="mcard${sel}" data-mid="${m.id}">${posterImg(m.id,m.title,"pcard")}<div class="mt">${esc(m.title)}</div><div class="mg">${gLabel(m)}</div><div class="thumbs">${movieThumbs(m.id)}</div></div>`;
       return `<div class="mcard hiddencard"><div class="mt">? ? ?</div></div>`;
     }).join("");
     $("keepBtn").classList.toggle("hidden",!canPick);$("keepBtn").disabled=keep.length!==3;
@@ -1047,7 +1086,8 @@ function movieRow(m,banked,reveal){
   if(canTap&&!by&&eligibleBank(m))cls+=" tap"+(steal?" steal":"");
   const mark=by?`<span class="mark" style="color:${gColor(m)}">✓</span>`:"";
   const ttl=showTitle?`<div class="ttl">${esc(m.title)}</div>`:`<div class="ttl secret">🎬 hidden</div>`;
-  return `<div class="${cls}" data-mid="${m.id}"><div class="meth">${METHODNAME[meth]||""}</div>${ttl}${mark}</div>`;
+  const pos=showTitle?posterImg(m.id,m.title,"prow"):"";
+  return `<div class="${cls}" data-mid="${m.id}">${pos}<div class="rowbody"><div class="meth">${METHODNAME[meth]||""}</div>${ttl}</div>${mark}</div>`;
 }
 
 /* ---------- Clue pad (draw / emoji) ---------- */
