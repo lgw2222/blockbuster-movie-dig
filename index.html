@@ -276,6 +276,7 @@
       <input id="joinCode" class="code" maxlength="4" placeholder="CODE" autocomplete="off"/>
       <button class="btn ghost" id="joinBtn" style="margin-top:12px">Join room</button>
       <button class="btn link" id="displayBtn">📺 Watch on a TV / display →</button>
+      <button class="btn link" id="shareAppBtn">📲 Share / download the app →</button>
       <p class="hint">One person creates a room, everyone else joins with the 4-letter code. Open a TV in display mode to show the game to the whole room.</p>
     </div>
     <p class="foot">Two teams · race to all 8 genres</p>
@@ -285,7 +286,8 @@
   <section id="lobby" class="hidden">
     <div class="card">
       <div class="roomcode"><span>Room code</span><b id="lobbyCode">----</b></div>
-      <p class="hint" style="margin-top:6px" id="lobbyHint">Share this code so friends can join — any number of people, split across the two teams. Use ⇄ to move players; tap a player to make them this round's duelist.</p>
+      <p class="hint" style="margin-top:6px" id="lobbyHint">Tap Share to send a one-tap join link, or give friends the code above. Any number of people, split across two teams. Use ⇄ to move players; tap a player to set this round's duelist.</p>
+      <button class="btn" id="shareBtn" style="margin-top:4px">📲 Share invite</button>
       <div class="teamcols">
         <div class="teamcol a"><h4>Team 1</h4><div id="teamAList"></div></div>
         <div class="teamcol b"><h4>Team 2</h4><div id="teamBList"></div></div>
@@ -633,6 +635,26 @@ const screens={home:$("home"),lobby:$("lobby"),battle:$("battle"),phase2:$("phas
 function show(n){Object.values(screens).forEach(s=>s.classList.add("hidden"));screens[n].classList.remove("hidden");}
 function toast(m){const t=$("toast");t.textContent=m;t.classList.add("show");clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove("show"),1900);}
 if(myName)$("name").value=myName;
+
+/* ---------- Easy share / join-by-link ---------- */
+(function(){try{var m=(new URLSearchParams(location.search)).get("room");if(!m){var h=(location.hash.match(/room=([A-Za-z]{4})/)||[])[1];if(h)m=h;}
+  if(m){var c=m.toUpperCase().replace(/[^A-Z]/g,"").slice(0,4);var ji=$("joinCode");if(ji){ji.value=c;setTimeout(function(){if(!myName&&$("name"))$("name").focus();},300);}}}catch(e){}})();
+function shareInvite(){if(!roomCode){toast("Create a room first");return;}
+  var base="";try{base=location.origin+location.pathname;}catch(e){}
+  var url=(base&&base.indexOf("http")===0)?base+"?room="+roomCode:"";
+  var text=url?("Join my Blockbuster game! Tap to join: "+url+"  (code: "+roomCode+")"):("Join my Blockbuster game — room code "+roomCode);
+  if(navigator.share){navigator.share({title:"Head to Blockbuster",text:text,url:url||undefined}).catch(function(){});}
+  else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(function(){toast("Invite copied — paste it to friends!");}).catch(function(){toast(text);});}
+  else toast(text);}
+document.addEventListener("DOMContentLoaded",function(){var b=$("shareBtn");if(b)b.onclick=shareInvite;});
+if($("shareBtn"))$("shareBtn").onclick=shareInvite;
+function shareApp(){var base="";try{base=location.origin+location.pathname;}catch(e){}
+  var url=(base&&base.indexOf("http")===0)?base:"";
+  var text=url?("Play Head to Blockbuster — our movie-night game. Open this on your phone and tap “Add to Home Screen” to install it: "+url):"Head to Blockbuster — our movie-night game.";
+  if(navigator.share){navigator.share({title:"Head to Blockbuster",text:text,url:url||undefined}).catch(function(){});}
+  else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(function(){toast("App link copied — paste it to friends!");}).catch(function(){toast(text);});}
+  else toast(text);}
+if($("shareAppBtn"))$("shareAppBtn").onclick=shareApp;
 
 /* ---------- Helpers ---------- */
 function makeCode(){const c="ABCDEFGHJKLMNPQRSTUVWXYZ";let s="";for(let i=0;i<4;i++)s+=c[Math.floor(Math.random()*c.length)];return s;}
