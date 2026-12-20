@@ -359,6 +359,12 @@
       <input id="tmdbInput" placeholder="Paste free TMDB API key" autocomplete="off"/>
       <p class="hint" style="margin-top:6px">Free from themoviedb.org → Settings → API → Developer (v3 key). Shows real posters on the movie cards. Leave blank to play without.</p>
 
+      <label style="margin-top:16px">Solo test (1 phone)</label>
+      <div class="settings" id="testSeg">
+        <div class="seg" data-test="off">Off</div>
+        <div class="seg" data-test="on">On<small>adds a bot &amp; auto-plays it</small></div>
+      </div>
+
       <button class="btn big" id="startBtn" disabled>Start head-to-head</button>
       <button class="btn ghost" id="ratingsBtn" style="margin-top:12px">Ratings 👍👎</button>
       <div id="ratingsPanel" class="ratings hidden"></div>
@@ -620,6 +626,7 @@ let myName=store("bb_name")||"";
 let roomCode=null,roomRef=null,roomData=null,unsub=null,isDisplay=false;
 let cfg={h2hMode:"set",sec:5,teamSec:45,deck:"classic",digital:true,wilds:true,randMin:3,randMax:8,steals:true,vetoCount:3,vetoScope:"game",tmdbKey:"683caae214fff13eec8fdb68e6cc8292"};
 let h2hGuard=false,timedGuard=false,tallyGuard=false;
+let botActT=null,botStealT=null,botBusy=false;
 
 const $=id=>document.getElementById(id);
 const screens={home:$("home"),lobby:$("lobby"),battle:$("battle"),phase2:$("phase2"),gameover:$("gameover")};
@@ -633,6 +640,9 @@ function players(){return (roomData&&roomData.players)||{};}
 function playersArr(){const p=players();return Object.entries(p).map(([id,v])=>({id,...v})).sort((a,b)=>a.joinedAt-b.joinedAt);}
 function amHost(){const a=playersArr();return !isDisplay&&a.length&&a[0].id===myId;}
 function nameOf(id){return players()[id]?players()[id].name:"—";}
+function isBot(id){return typeof id==="string"&&id.indexOf("bot_")===0;}
+function testOn(){return !!(roomData&&roomData.testMode);}
+function testHost(){return testOn()&&amHost();}
 function teamOf(id){return players()[id]?players()[id].team:null;}
 function teamPlayers(t){return playersArr().filter(p=>p.team===t);}
 function collected(){return (roomData&&roomData.collected)||{A:{},B:{}};}
@@ -681,6 +691,10 @@ function h2hDur(){const c=roomData.cfg||{};if((c.h2hMode||"set")==="random"){let
 $("secSeg").onclick=e=>{const s=e.target.closest(".seg");if(!s)return;cfg.sec=+s.dataset.sec;if(amHost())roomRef.child("cfg").update({sec:cfg.sec});render();};
 $("teamSecSeg").onclick=e=>{const s=e.target.closest(".seg");if(!s)return;cfg.teamSec=+s.dataset.tsec;if(amHost())roomRef.child("cfg").update({teamSec:cfg.teamSec});render();};
 $("deckSeg").onclick=e=>{const s=e.target.closest(".seg");if(!s)return;cfg.deck=s.dataset.deck;if(amHost())roomRef.child("cfg").update({deck:cfg.deck});render();};
+function setTestMode(on){if(!roomRef||!amHost())return;roomRef.child("testMode").set(on);
+  if(on){["A","B"].forEach(tm=>{if(teamPlayers(tm).length===0){const bid="bot_"+tm;roomRef.child("players/"+bid).set({name:"🤖 Bot "+(tm==="A"?"1":"2"),team:tm,joinedAt:(Date.now()+clockOffset)+5000});}});}
+  else{["bot_A","bot_B"].forEach(b=>roomRef.child("players/"+b).remove());}}
+$("testSeg").onclick=e=>{const b=e.target.closest(".seg");if(!b||!amHost())return;setTestMode(b.dataset.test==="on");};
 $("tmdbInput").addEventListener("change",e=>{const v=(e.target.value||"").trim();cfg.tmdbKey=v;try{localStorage.setItem("bb_tmdb",v);}catch(_){}
   for(const k in posterMem)delete posterMem[k];for(const k in posterFetching)delete posterFetching[k];
   if(amHost())roomRef.child("cfg").update({tmdbKey:v});render();});
@@ -745,11 +759,11 @@ $("dealBtn").onclick=()=>{const r=roomData.round;if(!amHost()||!r||r.status!=="h
   const six=deal6(used);const mObj={};six.forEach((m,i)=>mObj[i]=m);
   roomRef.child("round").update({status:"split",movies:mObj,keep:[]});};
 $("splitGrid").onclick=e=>{const r=roomData.round;if(e.target.closest(".thumb"))return;const card=e.target.closest(".mcard");if(!card)return;
-  if(myId!==r.winner){toast("Only the head-to-head winner picks");return;}
+  if(myId!==r.winner&&!testHost()){toast("Only the head-to-head winner picks");return;}
   const id=card.dataset.mid;let keep=(r.keep||[]).slice();const i=keep.indexOf(id);
   if(i>=0)keep.splice(i,1);else{if(keep.length>=3){toast("Keep exactly 3");return;}keep.push(id);}
   roomRef.child("round/keep").set(keep);};
-$("keepBtn").onclick=()=>{const r=roomData.round;const keep=r.keep||[];if(myId!==r.winner)return;
+$("keepBtn").onclick=()=>{const r=roomData.round;const keep=r.keep||[];if(myId!==r.winner&&!testHost())return;
   if(keep.length!==3)return toast("Keep exactly 3");
   const wT=r.winnerTeam,oT=wT==="A"?"B":"A";const movies=Object.values(r.movies);
   const teamMovies={};teamMovies[wT]=keep;teamMovies[oT]=movies.map(m=>m.id).filter(id=>!keep.includes(id));
@@ -896,6 +910,11 @@ setInterval(()=>{
     const cls=Math.ceil(left);if(left>0&&cls<=3){if(cls!==lastTickS){lastTickS=cls;Sound.tick();}}else lastTickS=null;
     if(left<=0&&!timedGuard&&amHost()){timedGuard=true;advanceSteal();setTimeout(()=>timedGuard=false,700);}
   }else{timedGuard=false;lastTickS=null;}
+  if(testOn()&&amHost()){
+    if(r.status==="h2h"&&isBot(r.active)&&!botActT){botActT=setTimeout(()=>{botActT=null;const rr=roomData&&roomData.round;if(rr&&rr.status==="h2h"&&isBot(rr.active))resolveH2H(rr.active,"(bot gave up)");},1600);}
+    if(r.status==="assign"&&!botBusy){const locked=r.locked||{};["A","B"].forEach(tm=>{if(isBot(clueGiverOf(tm))&&!locked[tm]){botBusy=true;const mv=moviesOf(tm);const meths=(cfg.digital?METHODS:CLASSIC_METHODS).map(x=>x.id);const upd={};mv.forEach((m,i)=>upd["round/assign/"+m.id]=meths[i%meths.length]);upd["round/locked/"+tm]=true;roomRef.update(upd).then(()=>setTimeout(()=>botBusy=false,500)).catch(()=>botBusy=false);}});}
+    if(r.status==="steal"&&isBot(clueGiverOf(r.activeTeam))&&!botStealT){botStealT=setTimeout(()=>{botStealT=null;const rr=roomData&&roomData.round;if(rr&&rr.status==="steal"&&isBot(clueGiverOf(rr.activeTeam)))advanceSteal();},1400);}
+  }
   if(r.status==="tally"&&amHost()&&!tallyGuard){tallyGuard=true;finalizeRound();}
   if(r.status!=="tally")tallyGuard=false;
 },150);
@@ -934,6 +953,7 @@ function renderLobby(){
   $("secSeg").classList.toggle("hidden",cfg.h2hMode==="random");
   $("randRange").classList.toggle("hidden",cfg.h2hMode!=="random");
   if(document.activeElement!==$("tmdbInput"))$("tmdbInput").value=cfg.tmdbKey||"";
+  document.querySelectorAll("#testSeg .seg").forEach(s=>s.classList.toggle("on",(s.dataset.test==="on")===testOn()));
   if(document.activeElement!==$("randMin"))$("randMin").value=cfg.randMin;
   if(document.activeElement!==$("randMax"))$("randMax").value=cfg.randMax;
   document.querySelectorAll("#secSeg .seg").forEach(s=>s.classList.toggle("on",+s.dataset.sec===cfg.sec));
@@ -998,7 +1018,7 @@ function renderPhase2(r){
   $("p2label").textContent=split?"Movie draft":assign?"Place your movies":steal?"Guess & steal":"Round result";
 
   if(split){
-    const canPick=(myId===r.winner);
+    const canPick=(myId===r.winner||testHost());
     $("splitTitle").textContent=`${teamName(r.winnerTeam)} keeps 3 of 6`;
     $("splitHint").textContent=canPick?"Keep 3 for your team — the other 3 go to your rivals. 👍 rate.":`Waiting for ${nameOf(r.winner)} to keep 3…`;
     const keep=r.keep||[];const show6=canPick||isDisplay?false:false; // only winner sees titles
