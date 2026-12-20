@@ -134,8 +134,14 @@
   .pcard.ploading{font-size:26px}
   .prow{width:40px;height:60px;flex:none;border:1px solid var(--line)}
   .prow.ploading{font-size:16px}
-  .mrow{display:flex;gap:10px;align-items:center}
+  .mrow{display:flex;gap:10px;align-items:flex-start}
   .mrow .rowbody{flex:1;min-width:0}
+  .rowacts{display:flex;gap:8px;margin-top:8px}
+  .rowbtn{flex:1;border:none;border-radius:9px;padding:13px 6px;font-family:'Inter';font-weight:800;font-size:14px;cursor:pointer}
+  .rowbtn.got{background:var(--green);color:#071534}
+  .rowbtn.clue{background:var(--yellow);color:#071534}
+  .rowlock{margin-top:6px;font-size:11px;color:var(--slate);font-style:italic}
+  .gcell.editable{cursor:pointer}
   .mcard.hiddencard{cursor:default;align-items:center;justify-content:center}
   .mcard.hiddencard .mt{color:var(--slate);font-family:'Anton';font-weight:400;letter-spacing:2px}
 
@@ -781,9 +787,11 @@ function doVeto(team){const r=roomData.round;if(!r||r.status!=="ready"||vetosLef
   const upd={["usedCategories/"+cat.id]:true,"round/catId":cat.id,"round/cat":cat.text};
   if(vetoScope()==="round"){upd["round/vetoUsed/"+team]=vetoUsedOf(team)+1;roomRef.update(upd);}
   else{roomRef.update(upd);roomRef.child("vetoUsed/"+team).transaction(n=>(n||0)+1);}}
+function defaultRep(t){const pool=teamPlayers(t);if(!pool.length)return null;return pool[(roomData.hhCount||0)%pool.length].id;}
 $("startBtn").onclick=()=>{
-  const r=roomData.round||{};const repA=r.repA||((teamPlayers("A")[0]||{}).id),repB=r.repB||((teamPlayers("B")[0]||{}).id);
+  const r=roomData.round||{};const repA=r.repA||defaultRep("A"),repB=r.repB||defaultRep("B");
   if(!repA||!repB)return toast("Each team needs at least one player");
+  roomRef.child("hhCount").transaction(n=>(n||0)+1);
   startH2H(repA,repB,repA);
 };
 $("namedBtn").onclick=()=>{const r=roomData.round;if(!r||r.status!=="h2h"||r.active!==myId)return;
@@ -853,9 +861,10 @@ $("boardA").addEventListener("click",boardTap);$("boardB").addEventListener("cli
 $("cluePicker").addEventListener("click",e=>{const c=e.target.closest(".cgpick");if(!c)return;const t=teamOf(myId);if(!t)return;if(teamOf(c.dataset.cg)!==t)return;roomRef.child("round/clueGiver/"+t).set(c.dataset.cg);});
 function boardTap(e){const r=roomData.round;if(!r||r.status!=="steal")return;
   const rep=clueGiverOf(r.activeTeam);if(!(myId===rep||amHost()))return;
-  const row=e.target.closest(".mrow");if(!row)return;const id=row.dataset.mid;
-  const m=Object.values(r.movies).find(x=>x.id===id);if(!m||!eligibleBank(m))return;
-  roomRef.child("round/clue").set({movieId:id,emoji:"",draw:null});}
+  const btn=e.target.closest(".rowbtn");if(!btn)return;
+  const id=btn.dataset.mid;const m=Object.values(r.movies).find(x=>x.id===id);if(!m||!eligibleBank(m))return;
+  if(btn.dataset.act==="clue"){roomRef.child("round/clue").set({movieId:id,emoji:"",draw:null});}
+  else if(btn.dataset.act==="got"){bankMovie(id);}}
 $("endTurnBtn").onclick=()=>{const r=roomData.round;if(!r||r.status!=="steal")return;
   const rep=clueGiverOf(r.activeTeam);if(!(myId===rep||amHost()))return;advanceSteal();};
 
@@ -978,13 +987,16 @@ function render(){
   else{renderPhase2(r);show("phase2");}
 }
 function genreBoardHTML(){
-  const col=collected();
-  return `<h3>Genre collection · race to 8</h3>`+["A","B"].map(t=>{
+  const col=collected();const host=amHost();
+  return `<h3>Genre collection · race to 8${host?" · tap a square to fix a score":""}</h3>`+["A","B"].map(t=>{
     const cells=GENRES.map(g=>{const has=(col[t]||{})[g.id];
-      return `<div class="gcell${has?" on":""}" style="${has?`background:${g.c}`:""}" title="${g.name}">${has?`<span class="gt">${g.name.slice(0,3).toUpperCase()}</span>`:""}</div>`;}).join("");
+      return `<div class="gcell${has?" on":""}${host?" editable":""}" data-team="${t}" data-genre="${g.id}" style="${has?`background:${g.c}`:""}" title="${g.name}">${has?`<span class="gt">${g.name.slice(0,3).toUpperCase()}</span>`:""}</div>`;}).join("");
     return `<div class="gteam ${t.toLowerCase()}"><span class="gl">${teamName(t)}</span><div class="gcells">${cells}</div><span class="gcount">${genreCount(t)}/8</span></div>`;
   }).join("");
 }
+document.addEventListener("click",function(e){const c=e.target.closest(".gcell.editable");if(!c||!amHost()||!roomRef)return;
+  const t=c.dataset.team,g=c.dataset.genre;const has=(collected()[t]||{})[g];
+  roomRef.child("collected/"+t+"/"+g).set(has?null:(GENREMAP[g].name+" (manual)"));});
 function renderLobby(){
   $("lobbyCode").textContent=roomCode;const host=amHost();const r=roomData.round||{};
   ["A","B"].forEach(t=>{
@@ -1014,7 +1026,7 @@ function renderLobby(){
   document.querySelectorAll("#vetoScopeSeg .seg").forEach(s=>s.classList.toggle("on",s.dataset.scope===(cfg.vetoScope||"game")));
   document.querySelectorAll("#digitalSeg .seg").forEach(s=>s.classList.toggle("on",(s.dataset.digital==="on")===!!cfg.digital));
   if(host){const ok=teamPlayers("A").length&&teamPlayers("B").length;$("startBtn").disabled=!ok;
-    $("matchupHint").textContent=ok?`${nameOf(r.repA||(teamPlayers("A")[0]||{}).id)} vs ${nameOf(r.repB||(teamPlayers("B")[0]||{}).id)} — tap names to change.`:"Each team needs at least one player.";}
+    $("matchupHint").textContent=ok?`${nameOf(r.repA||defaultRep("A"))} vs ${nameOf(r.repB||defaultRep("B"))} — rotates each round; tap a name to override.`:"Each team needs at least one player.";}
   $("lobbyGenres").innerHTML=(genreCount("A")||genreCount("B"))?genreBoardHTML():"";
 }
 function renderRatings(){
@@ -1151,12 +1163,16 @@ function movieRow(m,banked,reveal){
   const showTitle=by||reveal; // banked titles public; else only clue-giver
   let cls="mrow";const t=r.activeTeam;const steal=!by&&teamOfMovie(m)!==t;
   if(by)cls+=" done";
-  const canTap=(clueGiverOf(r.activeTeam)===myId||amHost());
-  if(canTap&&!by&&eligibleBank(m))cls+=" tap"+(steal?" steal":"");
+  const amClue=(clueGiverOf(r.activeTeam)===myId||amHost());
+  const canBankNow=amClue&&!by&&eligibleBank(m);
   const mark=by?`<span class="mark" style="color:${gColor(m)}">✓</span>`:"";
   const ttl=showTitle?`<div class="ttl">${esc(m.title)}</div>`:`<div class="ttl secret">🎬 hidden</div>`;
   const pos=showTitle?posterImg(m.id,m.title,"prow"):"";
-  return `<div class="${cls}" data-mid="${m.id}">${pos}<div class="rowbody"><div class="meth">${METHODNAME[meth]||""}</div>${ttl}</div>${mark}</div>`;
+  let acts="";
+  if(canBankNow){const isDP=(meth==="draw"||meth==="emoji");
+    acts=`<div class="rowacts">`+(isDP?`<button class="rowbtn clue" data-act="clue" data-mid="${m.id}">${meth==="draw"?"✏️ Draw":"😀 Emoji"}</button>`:"")+`<button class="rowbtn got" data-act="got" data-mid="${m.id}">✓ Guessed</button></div>`;}
+  else if(amClue&&!by&&steal){acts=`<div class="rowlock">clear your 3 first to steal</div>`;}
+  return `<div class="${cls}" data-mid="${m.id}">${pos}<div class="rowbody"><div class="meth">${METHODNAME[meth]||""}</div>${ttl}${acts}</div>${mark}</div>`;
 }
 
 /* ---------- Clue pad (draw / emoji) ---------- */
