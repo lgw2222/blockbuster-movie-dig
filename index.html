@@ -218,6 +218,10 @@
   .rolebanner{text-align:center;font-family:'Anton';text-transform:uppercase;letter-spacing:.5px;font-size:15px;margin:2px 0 6px}
   .rolebanner.guess{color:var(--teamB)}
   .vetoinfo{text-align:center;color:var(--slate);font-size:12px;margin:12px 0 6px;letter-spacing:.5px}
+  .pchip.away{opacity:.55}
+  .awaytag{font-size:9px;background:var(--ink);color:var(--slate);border-radius:5px;padding:1px 5px;font-family:'Space Mono';letter-spacing:1px}
+  .premove{color:var(--red)!important}
+  .navback{max-width:220px;margin:10px auto 0}
   .hidden{display:none!important}
   .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(30px);background:var(--paper);color:var(--ink);padding:12px 18px;border-radius:12px;font-weight:700;font-size:14px;opacity:0;transition:.25s;z-index:50;box-shadow:0 12px 30px -10px #000}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
@@ -292,6 +296,7 @@
         <div class="teamcol a"><h4>Team 1</h4><div id="teamAList"></div></div>
         <div class="teamcol b"><h4>Team 2</h4><div id="teamBList"></div></div>
       </div>
+      <div id="myTeamBar" style="margin-top:12px"></div>
     </div>
 
     <div class="card" id="hostPanel">
@@ -381,6 +386,7 @@
   <!-- HEAD TO HEAD -->
   <section id="battle" class="hidden">
     <div class="roomcode"><span>Head-to-head</span><b id="battleCode">----</b></div>
+    <button class="btn ghost navback hidden" id="backBattle">◀ Back to lobby</button>
     <div class="versus">
       <div class="seat a" id="seatA"><div class="nm">—</div><div class="role">Team 1</div></div>
       <div class="vs">VS</div>
@@ -416,6 +422,7 @@
   <!-- PHASE 2 -->
   <section id="phase2" class="hidden">
     <div class="roomcode"><span id="p2label">Movie draft</span><b id="p2code">----</b></div>
+    <button class="btn ghost navback hidden" id="backP2">◀ Back to lobby</button>
 
     <!-- split -->
     <div id="splitBox">
@@ -505,6 +512,8 @@ firebase.initializeApp(firebaseConfig);
 const db=firebase.database();
 let clockOffset=0;db.ref(".info/serverTimeOffset").on("value",s=>clockOffset=s.val()||0);
 const serverNow=()=>Date.now()+clockOffset;
+function registerPresence(){if(!roomRef||isDisplay||!myId)return;const meRef=roomRef.child("players/"+myId);try{meRef.child("connected").onDisconnect().set(false);}catch(e){}meRef.update({connected:true});}
+db.ref(".info/connected").on("value",function(s){if(s.val()===true)registerPresence();});
 
 /* ---------- Sound (Web Audio, no files) ---------- */
 const Sound=(function(){let ctx=null,muted=false;try{muted=localStorage.getItem('bb_muted')==='1';}catch(e){}
@@ -681,8 +690,8 @@ async function joinRoom(code,create,display){
     const meRef=roomRef.child("players/"+myId);
     const existing=await meRef.child("team").get();
     const team=existing.exists()?existing.val():(playersArrCount()%2===0?"A":"B");
-    await meRef.update({name:myName,joinedAt:firebase.database.ServerValue.TIMESTAMP,team});
-    meRef.onDisconnect().remove();
+    await meRef.update({name:myName,joinedAt:firebase.database.ServerValue.TIMESTAMP,team,connected:true});
+    registerPresence();
   }
   if(unsub)roomRef.off("value",unsub);
   unsub=roomRef.on("value",snap=>{roomData=snap.val();render();});
@@ -729,13 +738,16 @@ $("ratingsBtn").onclick=()=>{const p=$("ratingsPanel");p.classList.toggle("hidde
 
 function lobbyTap(e){
   if(!amHost())return;
-  const swap=e.target.closest(".tteam");
   const chip=e.target.closest(".pchip");if(!chip)return;const id=chip.dataset.id;
-  if(swap){const cur=teamOf(id);roomRef.child("players/"+id+"/team").set(cur==="A"?"B":"A");e.stopPropagation();return;}
+  if(e.target.closest(".premove")){if(confirm("Remove "+nameOf(id)+" from the room?"))roomRef.child("players/"+id).remove();e.stopPropagation();return;}
+  if(e.target.closest(".tswap")){const cur=teamOf(id);roomRef.child("players/"+id+"/team").set(cur==="A"?"B":"A");e.stopPropagation();return;}
   // choose as this team's rep
   const t=teamOf(id);roomRef.child("round/rep"+t).set(id);
 }
 $("teamAList").addEventListener("click",lobbyTap);
+$("myTeamBar").addEventListener("click",function(e){const b=e.target.closest(".cgpick");if(!b||!roomRef)return;const t=b.dataset.switch;if(t&&teamOf(myId)!==t)roomRef.child("players/"+myId+"/team").set(t);});
+function goLobby(){if(amHost())roomRef.child("round").set({status:"lobby"});}
+document.addEventListener("click",function(e){if(e.target.closest("#backBattle")||e.target.closest("#backP2"))goLobby();});
 $("teamBList").addEventListener("click",lobbyTap);
 
 function startH2H(repA,repB,starter){
@@ -967,7 +979,8 @@ function renderLobby(){
   ["A","B"].forEach(t=>{
     $("team"+t+"List").innerHTML=teamPlayers(t).map(p=>{
       const isRep=(t==="A"?r.repA:r.repB)===p.id;const you=p.id===myId?'<span class="you">YOU</span>':"";
-      return `<div class="pchip${isRep?" rep":""}" data-id="${p.id}"><span>${isRep?'<span class="star">★</span> ':''}${esc(p.name)} ${you}</span>${host?'<span class="tteam">⇄</span>':''}</div>`;
+      const away=p.connected===false?" away":"";const atag=p.connected===false?' <span class="awaytag">away</span>':"";
+      return `<div class="pchip${isRep?" rep":""}${away}" data-id="${p.id}"><span>${isRep?'<span class="star">★</span> ':''}${esc(p.name)} ${you}${atag}</span>${host?'<span class="tteam tswap">⇄</span><span class="tteam premove">✕</span>':''}</div>`;
     }).join("")||'<span class="hint" style="margin:0">empty</span>';
   });
   $("hostPanel").classList.toggle("hidden",!host);$("waitPanel").classList.toggle("hidden",host||isDisplay);
@@ -976,6 +989,9 @@ function renderLobby(){
   $("randRange").classList.toggle("hidden",cfg.h2hMode!=="random");
   if(document.activeElement!==$("tmdbInput"))$("tmdbInput").value=cfg.tmdbKey||"";
   document.querySelectorAll("#testSeg .seg").forEach(s=>s.classList.toggle("on",(s.dataset.test==="on")===testOn()));
+  (function(){const myT=teamOf(myId);const bar=$("myTeamBar");if(!bar)return;
+    if(myT&&!isDisplay){bar.innerHTML=`<div class="cglabel">You're on ${teamName(myT)} — tap to choose your side:</div><div class="cgrow"><div class="cgpick${myT==="A"?" on":""}" data-switch="A">${teamName("A")}</div><div class="cgpick${myT==="B"?" on":""}" data-switch="B">${teamName("B")}</div></div>`;}
+    else bar.innerHTML="";})();
   if(document.activeElement!==$("randMin"))$("randMin").value=cfg.randMin;
   if(document.activeElement!==$("randMax"))$("randMax").value=cfg.randMax;
   document.querySelectorAll("#secSeg .seg").forEach(s=>s.classList.toggle("on",+s.dataset.sec===cfg.sec));
@@ -999,7 +1015,7 @@ function renderRatings(){
 function thumbsInner(id){const f=fbOf(id);return `<span class="thumb" data-cat="${id}" data-dir="1">👍<span class="n">${f.up}</span></span><span class="thumb" data-cat="${id}" data-dir="-1">👎<span class="n">${f.down}</span></span>`;}
 
 function renderBattle(r){
-  $("battleCode").textContent=roomCode;const active=r.status==="h2h",result=r.status==="h2hresult",ready=r.status==="ready";
+  $("battleCode").textContent=roomCode;$("backBattle").classList.toggle("hidden",!amHost());const active=r.status==="h2h",result=r.status==="h2hresult",ready=r.status==="ready";
   const sA=$("seatA"),sB=$("seatB");
   sA.querySelector(".nm").textContent=nameOf(r.repA);sB.querySelector(".nm").textContent=nameOf(r.repB);
   sA.className="seat a"+(active&&r.active===r.repA?" on":"")+(result&&r.loser===r.repA?" lose":"")+(result&&r.winner===r.repA?" win":"");
@@ -1033,7 +1049,7 @@ function renderBattle(r){
 }
 
 function renderPhase2(r){
-  $("p2code").textContent=roomCode;
+  $("p2code").textContent=roomCode;$("backP2").classList.toggle("hidden",!amHost());
   const split=r.status==="split",assign=r.status==="assign",steal=r.status==="steal",done=r.status==="roundresult"||r.status==="tally";
   $("splitBox").classList.toggle("hidden",!split);$("assignBox").classList.toggle("hidden",!assign);
   $("stealBox").classList.toggle("hidden",!steal);$("roundResultBox").classList.toggle("hidden",!done);
