@@ -698,7 +698,8 @@ if($("shareAppBtn"))$("shareAppBtn").onclick=shareApp;
 function makeCode(){const c="ABCDEFGHJKLMNPQRSTUVWXYZ";let s="";for(let i=0;i<4;i++)s+=c[Math.floor(Math.random()*c.length)];return s;}
 function players(){return (roomData&&roomData.players)||{};}
 function playersArr(){const p=players();return Object.entries(p).map(([id,v])=>({id,...v})).sort((a,b)=>a.joinedAt-b.joinedAt);}
-function amHost(){const a=playersArr();return !isDisplay&&a.length&&a[0].id===myId;}
+function connectedPlayers(){return playersArr().filter(p=>p.connected!==false);}
+function amHost(){const a=connectedPlayers();return !isDisplay&&a.length&&a[0].id===myId;}
 function nameOf(id){return players()[id]?players()[id].name:"—";}
 function isBot(id){return typeof id==="string"&&id.indexOf("bot_")===0;}
 function testOn(){return !!(roomData&&roomData.testMode);}
@@ -776,7 +777,7 @@ function lobbyTap(e){
 }
 $("teamAList").addEventListener("click",lobbyTap);
 $("myTeamBar").addEventListener("click",function(e){const b=e.target.closest(".cgpick");if(!b||!roomRef)return;const t=b.dataset.switch;if(t&&teamOf(myId)!==t)roomRef.child("players/"+myId+"/team").set(t);});
-function goLobby(){if(amHost())roomRef.child("round").set({status:"lobby"});}
+function goLobby(){if(amHost()){roomRef.child("round").set({status:"lobby"});}else{leaveRoom();}}
 if($("resetGameBtn"))$("resetGameBtn").onclick=function(){if(!amHost())return;if(confirm("Reset the whole game? This clears all collected genres and scores and starts fresh."))roomRef.update({collected:{A:{},B:{}},usedMovies:{},usedCategories:{},vetoUsed:{A:0,B:0},round:{status:"lobby"}});};
 document.addEventListener("click",function(e){if(e.target.closest("#backBattle")||e.target.closest("#backP2"))goLobby();});
 $("teamBList").addEventListener("click",lobbyTap);
@@ -1088,7 +1089,7 @@ function renderRatings(){
 function thumbsInner(id){const f=fbOf(id);return `<span class="thumb" data-cat="${id}" data-dir="1">👍<span class="n">${f.up}</span></span><span class="thumb" data-cat="${id}" data-dir="-1">👎<span class="n">${f.down}</span></span>`;}
 
 function renderBattle(r){
-  $("battleCode").textContent=roomCode;$("backBattle").classList.toggle("hidden",!amHost());const active=r.status==="h2h",result=r.status==="h2hresult",ready=r.status==="ready";
+  $("battleCode").textContent=roomCode;$("backBattle").classList.remove("hidden");$("backBattle").textContent=amHost()?"◀ Back to lobby":"◀ Leave game";const active=r.status==="h2h",result=r.status==="h2hresult",ready=r.status==="ready";
   const sA=$("seatA"),sB=$("seatB");
   sA.querySelector(".nm").textContent=nameOf(r.repA);sB.querySelector(".nm").textContent=nameOf(r.repB);
   sA.className="seat a"+(active&&r.active===r.repA?" on":"")+(result&&r.loser===r.repA?" lose":"")+(result&&r.winner===r.repA?" win":"");
@@ -1122,7 +1123,7 @@ function renderBattle(r){
 }
 
 function renderPhase2(r){
-  $("p2code").textContent=roomCode;$("backP2").classList.toggle("hidden",!amHost());
+  $("p2code").textContent=roomCode;$("backP2").classList.remove("hidden");$("backP2").textContent=amHost()?"◀ Back to lobby":"◀ Leave game";
   const split=r.status==="split",assign=r.status==="assign",steal=r.status==="steal",done=r.status==="roundresult"||r.status==="tally";
   $("splitBox").classList.toggle("hidden",!split);$("assignBox").classList.toggle("hidden",!assign);
   $("stealBox").classList.toggle("hidden",!steal);$("roundResultBox").classList.toggle("hidden",!done);
