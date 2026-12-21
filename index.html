@@ -192,6 +192,10 @@
   .btn.gotit{background:var(--green);color:#071534;width:100%}
   .cluebtns2{display:flex;gap:8px;margin-top:8px}
   .cluebtns2 .btn{flex:1;margin-top:0}
+  #drawColors{display:flex;gap:10px;justify-content:center;margin:2px 0 10px}
+  .swatch{width:32px;height:32px;border-radius:50%;border:2px solid rgba(255,255,255,.3);cursor:pointer}
+  .swatch.on{border-color:#fff;box-shadow:0 0 0 3px var(--yellow)}
+  .genrepick.exch{margin-bottom:12px}
 
   /* genre board */
   .genres{margin-top:18px}
@@ -392,6 +396,7 @@
 
     <div class="card hidden" id="waitPanel"><p class="status" style="margin:0">Waiting for the host to start the round…</p></div>
 
+    <div id="exchangeBoxLobby"></div>
     <div class="genres" id="lobbyGenres"></div>
     <button class="btn ghost" id="leaveLobby" style="margin-top:14px">Leave room</button>
   </section>
@@ -474,6 +479,7 @@
         <div class="cluehead"><span id="clueMeth">DRAW IT</span></div>
         <div id="clueTitle" class="cluetitle"></div>
         <div id="clueVerbal" class="hidden"></div>
+        <div id="drawColors" class="hidden"></div>
         <canvas id="clueCanvas" width="800" height="600"></canvas>
         <div id="emojiBig" class="hidden"></div>
         <input id="emojiInput" class="hidden" inputmode="text" placeholder="Tap here, then hit your emoji key 🎬🍿" autocomplete="off"/>
@@ -496,6 +502,7 @@
       <div class="result-line" id="roundResultLine" style="margin-top:20px"></div>
       <div class="status" id="newGenreLine"></div>
       <div id="roundChoosers"></div>
+      <div id="exchangeBox"></div>
       <div id="p2hostBtns">
         <button class="btn big" id="nextRoundBtn">Next round — new head-to-head</button>
         <button class="btn ghost" id="p2lobbyBtn" style="margin-top:12px">Back to lobby</button>
@@ -648,7 +655,7 @@ function deal6(used){
 function store(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v);}catch(e){}}
 /* per-TAB identity so multiple windows of one browser are distinct players (survives refresh) */
 function sstore(k,v){try{if(v===undefined)return sessionStorage.getItem(k);sessionStorage.setItem(k,v);}catch(e){return null;}}
-let myId=sstore("bb_id");if(!myId){myId="p"+Math.random().toString(36).slice(2,9);sstore("bb_id",myId);}
+let myId=store("bb_id");if(!myId){myId="p"+Math.random().toString(36).slice(2,9);store("bb_id",myId);}
 let myName=store("bb_name")||"";
 
 /* ---------- State ---------- */
@@ -666,6 +673,10 @@ if(myName)$("name").value=myName;
 /* ---------- Easy share / join-by-link ---------- */
 (function(){try{var m=(new URLSearchParams(location.search)).get("room");if(!m){var h=(location.hash.match(/room=([A-Za-z]{4})/)||[])[1];if(h)m=h;}
   if(m){var c=m.toUpperCase().replace(/[^A-Z]/g,"").slice(0,4);var ji=$("joinCode");if(ji){ji.value=c;setTimeout(function(){if(!myName&&$("name"))$("name").focus();},300);}}}catch(e){}})();
+/* auto-resume the current game after a code update or reload */
+(function(){try{var saved=localStorage.getItem("bb_room");var urlRoom=(new URLSearchParams(location.search)).get("room");
+  if(saved&&!urlRoom&&myName){joinRoom(saved,false,false).then(function(ok){if(ok){toast("Resumed your game");}else{try{localStorage.removeItem("bb_room");}catch(e){}}});}
+}catch(e){}})();
 function shareInvite(){if(!roomCode){toast("Create a room first");return;}
   var base="";try{base=location.origin+location.pathname;}catch(e){}
   var url=(base&&base.indexOf("http")===0)?base+"?room="+roomCode:"";
@@ -713,10 +724,11 @@ async function joinRoom(code,create,display){
   }
   if(unsub)roomRef.off("value",unsub);
   unsub=roomRef.on("value",snap=>{roomData=snap.val();render();});
+  if(!display){try{localStorage.setItem("bb_room",code);}catch(e){}}
   return true;
 }
 let _pcount=0;function playersArrCount(){return _pcount;}
-function leaveRoom(){if(roomRef&&!isDisplay)roomRef.child("players/"+myId).remove();if(roomRef&&unsub)roomRef.off("value",unsub);
+function leaveRoom(){try{localStorage.removeItem("bb_room");}catch(e){}if(roomRef&&!isDisplay)roomRef.child("players/"+myId).remove();if(roomRef&&unsub)roomRef.off("value",unsub);
   roomCode=null;roomRef=null;roomData=null;document.body.classList.remove("display");isDisplay=false;show("home");}
 
 /* ---------- Home ---------- */
@@ -906,14 +918,16 @@ function finalizeRound(){
   if(!amHost())return;const r=roomData.round;const banked=r.banked||{};const movies=Object.values(r.movies||{});
   const col=JSON.parse(JSON.stringify(collected()));if(!col.A)col.A={};if(!col.B)col.B={};
   const gained={A:[],B:[]};const pending={};
+  const tal=JSON.parse(JSON.stringify((roomData.tally)||{A:{},B:{}}));if(!tal.A)tal.A={};if(!tal.B)tal.B={};
   movies.forEach(m=>{const t=banked[m.id];if(!t)return;
+    tal[t][m.genre]=(tal[t][m.genre]||0)+1;
     if(m.wild||m.steal){pending[m.id]={team:t,type:m.wild?"wild":"steal",title:m.title};}
     else if(!col[t][m.genre]){col[t][m.genre]=m.title;gained[t].push(GENREMAP[m.genre].name);}});
   const cntA=Object.values(banked).filter(v=>v==="A").length,cntB=Object.values(banked).filter(v=>v==="B").length;
   const winTeam=Object.keys(col.A).length>=8?"A":(Object.keys(col.B).length>=8?"B":null);
   roomRef.update({collected:col,
     "round/status":winTeam?"gameover":"roundresult","round/gameWinner":winTeam||null,
-    "round/scoreA":cntA,"round/scoreB":cntB,"round/gained":gained,"round/pending":pending,"round/choice":{}});
+    "round/scoreA":cntA,"round/scoreB":cntB,"round/gained":gained,"round/pending":pending,"round/choice":{},"tally":tal});
 }
 let pendGuard=false;
 function hostResolvePending(){
@@ -936,9 +950,44 @@ function hostResolvePending(){
     pendGuard=true;roomRef.update(upd).then(()=>setTimeout(()=>pendGuard=false,400)).catch(()=>pendGuard=false);}
 }
 $("nextRoundBtn").onclick=()=>{if(amHost())roomRef.child("round").set({status:"lobby"});};
-$("roundChoosers").addEventListener("click",e=>{const g=e.target.closest(".gpick");if(!g)return;const wrap=g.closest(".genrepick");if(!wrap)return;const id=wrap.dataset.card;
-  const p=(roomData.round.pending||{})[id];if(!p)return;if(!((teamOf(myId)===p.team)||amHost()))return;
-  roomRef.child("round/choice/"+id).set({genre:g.dataset.genre,steal:wrap.dataset.steal==="true"});});
+function tallyOf(){return (roomData&&roomData.tally)||{A:{},B:{}};}
+function exchangeHTML(){
+  const tal=tallyOf();const col=collected();const host=amHost();const myT=teamOf(myId);let html="";
+  ["A","B"].forEach(t=>{ if(!(host||myT===t))return;
+    GENRES.filter(g=>((tal[t]&&tal[t][g.id])||0)>=4).forEach(g=>{
+      const missing=GENRES.filter(x=>!((col[t]||{})[x.id]));
+      html+=`<div class="chooserhd" style="margin-top:10px">🔁 ${teamName(t)} — trade 4× ${g.name} for a genre you\u2019re missing</div>`;
+      html+=`<div class="genrepick exch" data-team="${t}" data-from="${g.id}">`+(missing.length?missing.map(x=>`<div class="gpick" data-genre="${x.id}" style="border-color:${x.c}">${x.name}</div>`).join(""):'<div class="hint" style="margin:0">You have every other genre!</div>')+`</div>`;
+    });
+  });
+  return html;
+}
+document.addEventListener("click",function(e){const g=e.target.closest(".genrepick.exch .gpick");if(!g||!roomRef)return;
+  const wrap=g.closest(".genrepick.exch");const t=wrap.dataset.team,from=wrap.dataset.from,to=g.dataset.genre;
+  if(!((teamOf(myId)===t)||amHost()))return;
+  const tal=JSON.parse(JSON.stringify(tallyOf()));if(!tal[t])tal[t]={};if((tal[t][from]||0)<4)return;
+  const col=JSON.parse(JSON.stringify(collected()));if(!col.A)col.A={};if(!col.B)col.B={};if(col[t][to])return;
+  tal[t][from]-=4;col[t][to]="(traded 4\u00d7 "+GENREMAP[from].name+")";
+  const upd={tally:tal,collected:col};
+  const winTeam=Object.keys(col.A).length>=8?"A":(Object.keys(col.B).length>=8?"B":null);
+  if(winTeam&&roomData.round){upd["round/status"]="gameover";upd["round/gameWinner"]=winTeam;}
+  roomRef.update(upd);});
+function applyPendingChoice(id,p,genre){
+  const t=p.team,other=t==="A"?"B":"A";const r=roomData.round;
+  const col=JSON.parse(JSON.stringify(collected()));if(!col.A)col.A={};if(!col.B)col.B={};
+  const gained={A:((r.gained&&r.gained.A)||[]).slice(),B:((r.gained&&r.gained.B)||[]).slice()};
+  const upd={};
+  if(p.type==="steal"){if(col[other]&&col[other][genre])delete col[other][genre];if(!col[t][genre]){col[t][genre]=p.title+" (steal)";gained[t].push("🃏 "+GENREMAP[genre].name);}}
+  else{if(!col[t][genre]){col[t][genre]=p.title+" (wild)";gained[t].push(GENREMAP[genre].name);}}
+  upd["collected"]=col;upd["round/gained"]=gained;upd["round/pending/"+id]=null;
+  const winTeam=Object.keys(col.A).length>=8?"A":(Object.keys(col.B).length>=8?"B":null);
+  if(winTeam){upd["round/status"]="gameover";upd["round/gameWinner"]=winTeam;}
+  roomRef.update(upd);
+}
+$("roundChoosers").addEventListener("click",function(e){const g=e.target.closest(".gpick");if(!g)return;const wrap=g.closest(".genrepick");if(!wrap)return;const id=wrap.dataset.card;
+  const r=roomData&&roomData.round;if(!r||!r.pending)return;const p=r.pending[id];if(!p)return;
+  if(!((teamOf(myId)===p.team)||amHost()))return;
+  applyPendingChoice(id,p,g.dataset.genre);});
 $("p2lobbyBtn").onclick=()=>{if(amHost())roomRef.child("round").set({status:"lobby"});};
 $("goLobbyBtn").onclick=()=>{if(amHost())roomRef.child("round").set({status:"lobby"});};
 $("newGameBtn").onclick=()=>{if(amHost())roomRef.update({collected:{A:{},B:{}},usedMovies:{},vetoUsed:{A:0,B:0},round:{status:"lobby"}});};
@@ -1028,6 +1077,7 @@ function renderLobby(){
   if(host){const ok=teamPlayers("A").length&&teamPlayers("B").length;$("startBtn").disabled=!ok;
     $("matchupHint").textContent=ok?`${nameOf(r.repA||defaultRep("A"))} vs ${nameOf(r.repB||defaultRep("B"))} — rotates each round; tap a name to override.`:"Each team needs at least one player.";}
   $("lobbyGenres").innerHTML=(genreCount("A")||genreCount("B"))?genreBoardHTML():"";
+  $("exchangeBoxLobby").innerHTML=exchangeHTML();
 }
 function renderRatings(){
   const rows=(arr,empty)=>arr.length?arr.map(c=>`<div class="rrow"><span>${esc(c.text)}</span><span class="rv"><span class="up">▲${c.up}</span> <span class="dn">▼${c.down}</span></span></div>`).join(""):`<p class="hint">${empty}</p>`;
@@ -1152,6 +1202,7 @@ function renderPhase2(r){
       return `<div class="chooserhd" style="margin-top:10px">${steal?"🃏 "+teamName(t)+" — steal a genre from "+teamName(other):"⭐ "+teamName(t)+" — pick a genre for your wild"}</div>`+
         `<div class="genrepick" data-card="${id}" data-steal="${steal}">${opts.map(g=>`<div class="gpick${cur===g.id?" on":""}" data-genre="${g.id}" style="border-color:${g.c}">${g.name}</div>`).join("")||'<div class="hint" style="margin:0">Nothing available — will be skipped.</div>'}</div>`;
     }).join("");}else box.innerHTML="";
+    $("exchangeBox").innerHTML=exchangeHTML();
     $("nextRoundBtn").disabled=pids.length>0;
     $("nextRoundBtn").textContent=pids.length>0?"Place wild/steal cards first":"Next round — new head-to-head";
     $("p2hostBtns").style.display=amHost()?"block":"none";
@@ -1177,16 +1228,19 @@ function movieRow(m,banked,reveal){
 
 /* ---------- Clue pad (draw / emoji) ---------- */
 const cv=$("clueCanvas"),ctx=cv.getContext("2d");
-let drawing=false,localStrokes=[],curStroke=null,lastPush=0,lastClueMovie=null;
+let drawing=false,localStrokes=[],curStroke=null,lastPush=0,lastClueMovie=null,drawColor="#FFD400";
 function activeRepId(){const r=roomData&&roomData.round;return r?clueGiverOf(r.activeTeam):null;}
 function canDraw(){const r=roomData&&roomData.round;return r&&r.status==="steal"&&r.clue&&(r.assign||{})[r.clue.movieId]==="draw"&&activeRepId()===myId;}
 function cpos(e){const rc=cv.getBoundingClientRect();return [(e.clientX-rc.left)/rc.width,(e.clientY-rc.top)/rc.height];}
 function drawStrokes(strokes){ctx.clearRect(0,0,cv.width,cv.height);(strokes||[]).forEach(s=>{ctx.strokeStyle=s.c||"#FFD400";ctx.lineWidth=s.w||4;ctx.lineJoin="round";ctx.lineCap="round";ctx.beginPath();(s.p||[]).forEach((pt,i)=>{const x=pt[0]*cv.width,y=pt[1]*cv.height;i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();});}
 function pushDraw(){if(!roomRef||!canDraw())return;roomRef.child("round/clue/draw").set(localStrokes.slice(-40)).catch(()=>{});}
-cv.addEventListener("pointerdown",e=>{if(!canDraw())return;drawing=true;curStroke={c:"#FFD400",w:7,p:[cpos(e)]};localStrokes.push(curStroke);drawStrokes(localStrokes);e.preventDefault();});
+cv.addEventListener("pointerdown",e=>{if(!canDraw())return;drawing=true;curStroke={c:drawColor,w:7,p:[cpos(e)]};localStrokes.push(curStroke);drawStrokes(localStrokes);e.preventDefault();});
 cv.addEventListener("pointermove",e=>{if(!drawing||!canDraw())return;const p=cpos(e);const last=curStroke.p[curStroke.p.length-1];if(Math.hypot(p[0]-last[0],p[1]-last[1])<0.008)return;curStroke.p.push(p);if(curStroke.p.length>180)curStroke.p.shift();drawStrokes(localStrokes);const now=Date.now();if(now-lastPush>140){lastPush=now;pushDraw();}e.preventDefault();});
 window.addEventListener("pointerup",()=>{if(drawing){drawing=false;pushDraw();}});
 $("emojiPad").innerHTML=EMOJIS.map(e=>`<div class="epick" data-e="${e}">${e}</div>`).join("");
+const DRAWCOLORS=["#FFD400","#FFFFFF","#FF5C5C","#39D98A","#54B7FF","#FF8FCF","#FF8A3D"];
+$("drawColors").innerHTML=DRAWCOLORS.map((c,i)=>`<div class="swatch${i===0?' on':''}" data-c="${c}" style="background:${c}"></div>`).join("");
+$("drawColors").addEventListener("click",function(e){const sw=e.target.closest(".swatch");if(!sw)return;drawColor=sw.dataset.c;document.querySelectorAll("#drawColors .swatch").forEach(x=>x.classList.toggle("on",x.dataset.c===drawColor));});
 $("emojiPad").addEventListener("click",e=>{const b=e.target.closest(".epick");if(!b)return;const r=roomData.round;if(!r||!r.clue)return;
   if(activeRepId()!==myId&&!amHost())return;const inp=$("emojiInput");const base=(inp&&!inp.classList.contains("hidden"))?inp.value:(r.clue.emoji||"");const nv=(base+b.dataset.e).slice(0,60);if(inp)inp.value=nv;roomRef.child("round/clue/emoji").set(nv);});
 $("emojiInput").addEventListener("input",e=>{const r=roomData.round;if(!r||!r.clue)return;if(!(activeRepId()===myId||amHost()))return;roomRef.child("round/clue/emoji").set((e.target.value||"").slice(0,60));});
@@ -1206,6 +1260,7 @@ function renderClue(r,canControl){
   $("clueMeth").textContent=METHODNAME[meth]||"";
   $("clueTitle").textContent=iClue&&m?m.title:"🎬 Your team guesses this";
   cv.classList.toggle("hidden",!isDraw);
+  $("drawColors").classList.toggle("hidden",!(isDraw&&canType));
   $("clueVerbal").classList.toggle("hidden",!isVerbal);
   $("emojiInput").classList.toggle("hidden",!(isEmoji&&canType));
   $("emojiHint").classList.toggle("hidden",!(isEmoji&&canType));
